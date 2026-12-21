@@ -1,4 +1,4 @@
-# test_turn2_fix.py
+# Run from project root: python -m scripts.demo_follow_up
 from agent.agent import run_agent, reset_conversation
 
 reset_conversation()

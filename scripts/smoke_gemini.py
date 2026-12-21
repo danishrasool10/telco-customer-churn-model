@@ -1,8 +1,8 @@
 """
-test_smoke_gemini.py
+smoke_gemini.py
 Quick smoke test for the Gemini-backed agent: confirms valid customer
 lookup and legal-threat escalation still work after the Groq -> Gemini swap.
-Run from project root: python test_smoke_gemini.py
+Run from project root: python -m scripts.smoke_gemini
 """
 from agent.agent import run_agent, reset_conversation
 
