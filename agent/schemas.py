@@ -9,7 +9,8 @@ class PredictChurnInput(BaseModel):
 
 class RiskFactor(BaseModel):
     feature: str
-    shap_value: float
+    value: str  # the customer's actual value for this feature
+    shap_value: float  # always positive: only factors that raise risk are reported
 
 
 class PredictChurnOutput(BaseModel):

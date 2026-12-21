@@ -132,7 +132,6 @@ def _compute_cost(offer: OfferDefinition, monthly_charges: Optional[float]) -> f
     """
     computes the estimated cost to the company for this offer, based on the customer's monthly charges.
     If monthly_charges is None, a fallback average of $65/month is used.
-    if no monthly_charges are provided then the model silently returns $0.
     """
     fallback_monthly = 65.0
     charges = monthly_charges if monthly_charges is not None else fallback_monthly

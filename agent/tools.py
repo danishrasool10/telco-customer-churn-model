@@ -55,10 +55,15 @@ _CLEAN_DF = engineer_ratio_features(_CLEAN_DF)
 _CLEAN_DF = engineer_risky_segment(_CLEAN_DF)
 _CLEAN_DF = _CLEAN_DF.set_index("customer_id", drop=False)
 
-# in-memory interaction log -- a real system would write to a database;
-# this keeps the take-home self-contained while matching the required schema
-_INTERACTION_LOG: list[dict] = []
-_ESCALATION_LOG: list[dict] = []
+# Interactions and escalations are appended to JSON Lines files in logs/.
+# A real system would write to the CRM database instead.
+_LOG_DIR = os.getenv("CHURN_LOG_DIR") or os.path.join(_PROJECT_ROOT, "logs")
+
+
+def _append_log(filename: str, entry: dict) -> None:
+    os.makedirs(_LOG_DIR, exist_ok=True)
+    with open(os.path.join(_LOG_DIR, filename), "a", encoding="utf-8") as f:
+        f.write(json.dumps(entry) + "\n")
 
 
 def _assign_risk_tier(proba: float) -> str:
@@ -80,6 +85,38 @@ def _get_customer_row(customer_id: str) -> pd.Series | None:
     return row
 
 
+def _source_feature(encoded_name: str) -> str:
+    """Maps a model column (e.g. 'cat__contract_type_Two year') to its feature."""
+    name = encoded_name.split("__", 1)[1]
+    if encoded_name.startswith("cat__"):
+        return next(f for f in _CATEGORICAL_FEATURES if name.startswith(f + "_"))
+    return name
+
+
+def _top_risk_factors(row: pd.Series, input_df: pd.DataFrame, limit: int = 3) -> list[dict]:
+    """
+    The features pushing this customer's risk UP, largest first. One-hot
+    columns are summed back into their original feature, and features that
+    lower the risk are left out.
+    """
+    prep = _MODEL.named_steps["prep"]
+    shap_vals = _EXPLAINER.shap_values(prep.transform(input_df))[0]
+    encoded = pd.Series(shap_vals, index=prep.get_feature_names_out())
+    contrib = encoded.groupby(_source_feature).sum()
+    top = contrib[contrib > 0].sort_values(ascending=False).head(limit)
+
+    factors = []
+    for feature, shap_value in top.items():
+        value = row[feature]
+        if feature == "risky_segment":
+            value = "yes" if value else "no"
+        elif isinstance(value, float):
+            value = f"{value:.2f}".rstrip("0").rstrip(".")
+        factors.append({"feature": feature, "value": str(value),
+                        "shap_value": round(float(shap_value), 4)})
+    return factors
+
+
 #Tool 1: predict_churn
 
 @tool
@@ -96,8 +133,8 @@ def predict_churn(customer_id: str) -> dict:
     Returns a dict with:
         - churn_probability: float between 0 and 1
         - risk_tier: 'high', 'medium', or 'low'
-        - top_risk_factors: the 3 features most responsible for this
-          customer's prediction, derived from SHAP values (not hardcoded)
+        - top_risk_factors: up to 3 features raising this customer's
+          risk, with the customer's value for each, derived from SHAP
         - error: present and non-null if the customer_id was not found
     """
     row = _get_customer_row(customer_id)
@@ -109,16 +146,7 @@ def predict_churn(customer_id: str) -> dict:
     proba = float(_MODEL.predict_proba(input_df)[0, 1])
     risk_tier = _assign_risk_tier(proba)
 
-    transformed = _MODEL.named_steps["prep"].transform(input_df)
-    shap_vals = _EXPLAINER.shap_values(transformed)[0]
-    feature_names = _MODEL.named_steps["prep"].get_feature_names_out()
-
-    contrib = pd.Series(shap_vals, index=feature_names)
-    top = contrib.abs().sort_values(ascending=False).head(3)
-    top_risk_factors = [
-        {"feature": feat, "shap_value": round(float(contrib[feat]), 4)}
-        for feat in top.index
-    ]
+    top_risk_factors = _top_risk_factors(row, input_df)
 
     result = PredictChurnOutput(
         churn_probability=round(proba, 4),
@@ -260,7 +288,7 @@ def log_interaction(
         "representative_notes": representative_notes,
         "status": status,
     }
-    _INTERACTION_LOG.append(entry)
+    _append_log("interactions.jsonl", entry)
 
     result = LogInteractionOutput(log_id=log_id, timestamp=timestamp, success=True)
     return result.model_dump()
@@ -322,7 +350,7 @@ def escalate_to_supervisor(
         "context_summary": context_summary,
         "routed_to": routed_to,
     }
-    _ESCALATION_LOG.append(entry)
+    _append_log("escalations.jsonl", entry)
 
     result = EscalateOutput(escalation_id=escalation_id, timestamp=timestamp, routed_to=routed_to)
     return result.model_dump()

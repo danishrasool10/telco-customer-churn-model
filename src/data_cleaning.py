@@ -15,11 +15,14 @@ def set_to_nan(df, col, condition):
 
 def normalize_text_column(df, column, replacements=None):
     df = df.copy()
-    # Convert to standard Python string first to avoid ArrowString
-    # dtype inconsistencies with .str.lower() on newer pandas/pyarrow
-    df[column] = df[column].astype(str).str.strip().str.lower()
+    # Only convert values that are present. astype(str) on the whole column
+    # turns blanks into the text "nan" on pandas < 3, so fillna() skips them.
+    present = df[column].notna()
+    values = df[column].astype(object).where(present, np.nan)
+    values[present] = values[present].astype(str).str.strip().str.lower()
     if replacements is not None:
-        df[column] = df[column].replace(replacements)
+        values = values.replace(replacements)
+    df[column] = values
     return df
 
 def clean_duplicates(df):
