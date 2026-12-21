@@ -1,6 +1,6 @@
 # Model and data. The saved models in models/ need these versions.
 pandas>=3,<4
-numpy
+numpy>=2,<3
 scikit-learn==1.9.0
 xgboost==3.3.0
 shap==0.52.0
@@ -10,17 +10,11 @@ joblib
 langchain>=1,<2
 langchain-core>=1,<2
 langgraph>=1,<2
-langchain-google-genai>=4
-pydantic
+langchain-google-genai>=4,<5
 python-dotenv
 truststore
 
-# Interface and tests
+# Interface and API
 streamlit
-pytest
-
-# Notebook only
-jupyter
-matplotlib
-seaborn
-scipy
+fastapi
+uvicorn

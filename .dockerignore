@@ -1,0 +1,10 @@
+.env
+.git
+.claude
+.github
+logs
+notebooks
+tests
+**/__pycache__
+.pytest_cache
+.streamlit/secrets.toml
