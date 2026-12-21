@@ -11,6 +11,7 @@ from xgboost import XGBClassifier
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import roc_auc_score, average_precision_score, accuracy_score, precision_score, recall_score, f1_score
 
+from src.calibration import fit_calibration
 from src.data_cleaning import clean_dataset, engineer_ratio_features, engineer_risky_segment
 
 # ---- Load and clean ----
@@ -114,6 +115,9 @@ explainer = shap.TreeExplainer(best_xgb.named_steps['model'])
 joblib.dump(best_xgb, "models/churn_model.pkl")
 joblib.dump(imputation_stats, "models/imputation_stats.pkl")
 joblib.dump(explainer, "models/shap_explainer.pkl")
+
+with open("models/calibration.json", "w") as f:
+    json.dump(fit_calibration(best_xgb, X_train, y_train), f, indent=2)
 
 feature_metadata = {
     "numeric_features": numeric_features,

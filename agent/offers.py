@@ -6,7 +6,7 @@ Retention offer catalog and filtering logic.
 Design notes:
 - offer costs are dynamically calculated after every customers monthly and total charges
 - Eligibility filtering (risk tier, contract type, minimum tenure) is deterministic and rule-based.
-which offer to give is dynamically calculated by the agent every time 
+Offers are ranked by expected net value; the agent can use the conversation to choose among them 
 """
 
 from dataclasses import dataclass, field
@@ -24,6 +24,15 @@ class OfferDefinition:
     min_tenure_months: float
     eligible_risk_tiers: list[str]
     eligible_contract_types: list[str]  # "any" matches every contract type
+    # ASSUMPTION: share of would-be leavers this offer keeps. There is no data
+    # on offer outcomes, so replace these once outcomes have been collected.
+    assumed_save_rate: float
+    service_cost: float = 0.0  # ASSUMPTION: cost of delivering a non-cash offer
+
+
+# ASSUMPTIONS used to value a retained customer
+MARGIN = 0.60             # share of the monthly bill that is profit
+RETAINED_MONTHS = 24      # months a saved customer is expected to stay
 
 
 OFFER_CATALOG: list[OfferDefinition] = [
@@ -37,6 +46,7 @@ OFFER_CATALOG: list[OfferDefinition] = [
         min_tenure_months=12,
         eligible_risk_tiers=["medium", "high"],
         eligible_contract_types=["any"],
+        assumed_save_rate=0.25,
     ),
     OfferDefinition(
         offer_id="OFF-002",
@@ -48,6 +58,7 @@ OFFER_CATALOG: list[OfferDefinition] = [
         min_tenure_months=0,
         eligible_risk_tiers=["high"],
         eligible_contract_types=["Month-to-month"],
+        assumed_save_rate=0.35,
     ),
     OfferDefinition(
         offer_id="OFF-003",
@@ -59,6 +70,7 @@ OFFER_CATALOG: list[OfferDefinition] = [
         min_tenure_months=0,
         eligible_risk_tiers=["low", "medium"],
         eligible_contract_types=["any"],
+        assumed_save_rate=0.10,
     ),
     OfferDefinition(
         offer_id="OFF-004",
@@ -70,6 +82,8 @@ OFFER_CATALOG: list[OfferDefinition] = [
         min_tenure_months=6,
         eligible_risk_tiers=["medium", "high"],
         eligible_contract_types=["any"],
+        assumed_save_rate=0.15,
+        service_cost=30.0,
     ),
     OfferDefinition(
         offer_id="OFF-005",
@@ -81,6 +95,7 @@ OFFER_CATALOG: list[OfferDefinition] = [
         min_tenure_months=24,
         eligible_risk_tiers=["high"],
         eligible_contract_types=["any"],
+        assumed_save_rate=0.30,
     ),
     OfferDefinition(
         offer_id="OFF-006",
@@ -92,6 +107,7 @@ OFFER_CATALOG: list[OfferDefinition] = [
         min_tenure_months=0,
         eligible_risk_tiers=["high"],
         eligible_contract_types=["Month-to-month"],
+        assumed_save_rate=0.40,
     ),
     OfferDefinition(
         offer_id="OFF-007",
@@ -103,6 +119,8 @@ OFFER_CATALOG: list[OfferDefinition] = [
         min_tenure_months=0,
         eligible_risk_tiers=["low", "medium"],
         eligible_contract_types=["any"],
+        assumed_save_rate=0.08,
+        service_cost=15.0,
     ),
     OfferDefinition(
         offer_id="OFF-008",
@@ -114,6 +132,7 @@ OFFER_CATALOG: list[OfferDefinition] = [
         min_tenure_months=3,
         eligible_risk_tiers=["medium", "high"],
         eligible_contract_types=["Month-to-month"],
+        assumed_save_rate=0.20,
     ),
 ]
 
@@ -128,20 +147,21 @@ def _is_eligible(offer: OfferDefinition, risk_tier: str, contract_type: str, ten
     return True
 
 
-def _compute_cost(offer: OfferDefinition, monthly_charges: Optional[float]) -> float:
-    """
-    computes the estimated cost to the company for this offer, based on the customer's monthly charges.
-    If monthly_charges is None, a fallback average of $65/month is used.
-    """
-    fallback_monthly = 65.0
-    charges = monthly_charges if monthly_charges is not None else fallback_monthly
-
-    cost = 0.0
+def _compute_cost(offer: OfferDefinition, monthly_charges: float) -> float:
+    """Estimated cost to the company of this offer for this customer."""
+    cost = offer.service_cost
     if offer.discount_pct is not None and offer.discount_months is not None:
-        cost += charges * offer.discount_pct * offer.discount_months
+        cost += monthly_charges * offer.discount_pct * offer.discount_months
     if offer.flat_credit is not None:
         cost += offer.flat_credit
     return round(cost, 2)
+
+
+def expected_net_value(offer: OfferDefinition, cost: float, churn_probability: float,
+                       monthly_charges: float) -> float:
+    """Profit expected to be saved by making the offer, minus what it costs."""
+    saved = churn_probability * offer.assumed_save_rate * monthly_charges * MARGIN * RETAINED_MONTHS
+    return round(saved - cost, 2)
 
 
 def _render_description(offer: OfferDefinition, cost: float) -> str:
@@ -156,13 +176,12 @@ def get_eligible_offers(
     risk_tier: str,
     contract_type: str,
     tenure_months: float,
-    monthly_charges: Optional[float] = None,
+    monthly_charges: float,
+    churn_probability: float,
 ) -> list[dict]:
     """
-    Returns every offer this customer qualifies for, each with a cost
-    computed specifically for their monthly_charges (not a flat average).
-    Does not rank or pick a single "best" offer -- that judgment is left
-    to the agent's reasoning over the full conversation.
+    Every offer this customer qualifies for, best expected net value first.
+    churn_probability must be the calibrated probability.
     """
     results = []
     for offer in OFFER_CATALOG:
@@ -174,7 +193,6 @@ def get_eligible_offers(
             "name": offer.name,
             "description": _render_description(offer, cost),
             "estimated_cost_to_company": cost,
-            "eligible_risk_tiers": offer.eligible_risk_tiers,
-            "eligible_contract_types": offer.eligible_contract_types,
+            "expected_net_value": expected_net_value(offer, cost, churn_probability, monthly_charges),
         })
-    return results
+    return sorted(results, key=lambda o: o["expected_net_value"], reverse=True)
