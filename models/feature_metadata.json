@@ -1,0 +1,41 @@
+{
+  "numeric_features": [
+    "age",
+    "tenure_months",
+    "monthly_charges",
+    "total_charges",
+    "avg_monthly_gb_used",
+    "num_support_tickets",
+    "avg_monthly_minutes",
+    "satisfaction_score",
+    "num_additional_services",
+    "tickets_per_tenure",
+    "risky_segment"
+  ],
+  "categorical_features": [
+    "gender",
+    "contract_type",
+    "internet_service",
+    "phone_service",
+    "payment_method"
+  ],
+  "target": "churned",
+  "id_column": "customer_id",
+  "risk_tier_thresholds": {
+    "high": 0.622,
+    "medium": 0.519
+  },
+  "engineered_features": {
+    "tickets_per_tenure": "num_support_tickets / (tenure_months + 1)",
+    "risky_segment": "(contract_type == 'Month-to-month') * (satisfaction_score <= 5)"
+  },
+  "model_type": "XGBoost",
+  "test_set_metrics": {
+    "roc_auc": 0.7172,
+    "pr_auc": 0.5514,
+    "accuracy": 0.653,
+    "precision": 0.5173,
+    "recall": 0.737,
+    "f1": 0.6079
+  }
+}
