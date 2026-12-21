@@ -21,7 +21,9 @@ python -m venv "$HOME\.venvs\churn"
 pip install -r requirements.txt
 ```
 
-Copy `.env.example` to `.env` and add a Google Gemini API key.
+Copy `.env.example` to `.env` and add a Gemini API key, free from
+[Google AI Studio](https://aistudio.google.com/apikey). The default model is
+`gemini-3.5-flash-lite`; set `GOOGLE_MODEL` to use another.
 
 ## Run
 
