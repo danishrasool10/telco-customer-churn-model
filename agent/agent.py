@@ -1,53 +1,29 @@
 """
 agent.py
-Wires the LLM, tools, and system prompt into a working agent using
-LangChain's modern LCEL pattern (LangChain >= 1.0). AgentExecutor
-was removed in 1.3.x -- this implementation uses the tool-calling
-runnable pattern directly.
-
-Backend: Google Gemini (Gemini Developer API), swapped from Groq
-to avoid the 100k-tokens/day free tier ceiling. See notes below on
-SSL/proxy handling, which differs from the Groq httpx.Client approach.
+Wires the LLM (Google Gemini), tools and system prompt into a tool-calling
+agent using LangChain's create_agent.
 """
 import os
-import ssl
+
+import truststore
 from dotenv import load_dotenv
-from langchain_google_genai import ChatGoogleGenerativeAI
-from langchain_core.messages import SystemMessage, HumanMessage, AIMessage
-from langgraph.prebuilt import create_react_agent
-from agent.tools import TOOLS
-from agent.prompts import SYSTEM_PROMPT
 
 load_dotenv()
 
-# --- SSL / corporate proxy handling ------------------------------------
-# NOTE: Unlike ChatGroq, ChatGoogleGenerativeAI does NOT accept a custom
-# httpx_client at init -- passing one is silently ignored by the
-# underlying google-genai SDK (see langchain-ai/langchain-google#548).
-# The supported path is environment variables set BEFORE the client is
-# instantiated.
-#
-# Preferred: point SSL_CERT_FILE at your corporate CA bundle so
-# verification stays ON. Set CORPORATE_CA_BUNDLE in your .env if you
-# have one.
-#
-# Fallback (dev only, NOT for production / real customer data): disable
-# verification entirely. This is a monkeypatch on the ssl module and
-# must run before ChatGoogleGenerativeAI is imported/used.
-_ca_bundle = os.getenv("CORPORATE_CA_BUNDLE")
-if _ca_bundle:
-    os.environ["SSL_CERT_FILE"] = _ca_bundle
-else:
-    # Insecure fallback -- replace with a real CA bundle before this
-    # touches production customer data.
-    os.environ["PYTHONHTTPSVERIFY"] = "0"
-    os.environ["SSL_CERT_FILE"] = ""
-    ssl._create_default_https_context = ssl._create_unverified_context
+# SSL: certificates are always verified. truststore makes Python use the
+# operating system's certificate store, which already trusts a corporate
+# proxy's certificate on a managed machine. It must be injected before any
+# HTTP client is imported. CORPORATE_CA_BUNDLE adds an extra CA file.
+truststore.inject_into_ssl()
+if os.getenv("CORPORATE_CA_BUNDLE"):
+    os.environ["SSL_CERT_FILE"] = os.environ["CORPORATE_CA_BUNDLE"]
 
-_https_proxy = os.getenv("HTTPS_PROXY")
-if _https_proxy:
-    os.environ["HTTPS_PROXY"] = _https_proxy
-# -------------------------------------------------------------------------
+from langchain.agents import create_agent  # noqa: E402
+from langchain_core.messages import AIMessage, HumanMessage  # noqa: E402
+from langchain_google_genai import ChatGoogleGenerativeAI  # noqa: E402
+
+from agent.prompts import SYSTEM_PROMPT  # noqa: E402
+from agent.tools import TOOLS  # noqa: E402
 
 
 def _build_llm() -> ChatGoogleGenerativeAI:
@@ -72,56 +48,53 @@ def _build_llm() -> ChatGoogleGenerativeAI:
     )
 
 
-_llm = _build_llm()
+_agent = None
 
-# LangGraph's create_react_agent is the modern replacement for
-# AgentExecutor + create_tool_calling_agent in LangChain >= 1.0
-_agent = create_react_agent(
-    model=_llm,
-    tools=TOOLS,
-    prompt=SYSTEM_PROMPT,
-)
 
+def _get_agent():
+    """Builds the agent on first use, so a missing key is reported as a turn error."""
+    global _agent
+    if _agent is None:
+        _agent = create_agent(model=_build_llm(), tools=TOOLS, system_prompt=SYSTEM_PROMPT)
+    return _agent
+
+
+# Default conversation for scripts. A UI with several users passes its own list.
 _chat_history: list = []
 
 
-def run_agent(user_input: str) -> dict:
+def run_agent(user_input: str, history: list | None = None) -> dict:
     """
     Runs one turn of the agent given the representative's message.
+    history is updated in place and keeps tool results for later turns.
     Returns a dict with:
         - output: the agent's plain-English response
         - intermediate_steps: list of tool calls made during this turn
         - error: non-null if something went wrong
     """
-    global _chat_history
+    history = _chat_history if history is None else history
     try:
-        messages = _chat_history + [HumanMessage(content=user_input)]
-        result = _agent.invoke({"messages": messages})
-        all_messages = result["messages"]
+        messages = history + [HumanMessage(content=user_input)]
+        result = _get_agent().invoke({"messages": messages})
+        new_messages = result["messages"][len(messages):]
 
         final_output = ""
-        tool_calls = []
-        for msg in all_messages:
-            if hasattr(msg, 'tool_calls') and msg.tool_calls:
+        tool_calls = {}
+        for msg in new_messages:
+            if msg.type == "ai":
                 for tc in msg.tool_calls:
-                    tool_calls.append({
-                        "tool": tc["name"],
-                        "input": tc["args"],
-                        "output": None,
-                    })
-            elif hasattr(msg, 'content') and msg.type == "tool":
-                if tool_calls:
-                    tool_calls[-1]["output"] = msg.content
-            elif msg.type == "ai" and not getattr(msg, 'tool_calls', None):
-                final_output = msg.content
+                    tool_calls[tc["id"]] = {"tool": tc["name"], "input": tc["args"], "output": None}
+                if not msg.tool_calls:
+                    # .text flattens Gemini's list-of-blocks content into a string
+                    final_output = str(msg.text)
+            elif msg.type == "tool" and msg.tool_call_id in tool_calls:
+                tool_calls[msg.tool_call_id]["output"] = msg.content
 
-        # Update history
-        _chat_history.append(HumanMessage(content=user_input))
-        _chat_history.append(AIMessage(content=final_output))
+        history[:] = result["messages"]
 
         return {
             "output": final_output,
-            "intermediate_steps": tool_calls,
+            "intermediate_steps": list(tool_calls.values()),
             "error": None,
         }
     except Exception as e:
@@ -140,8 +113,7 @@ def run_agent(user_input: str) -> dict:
 
 def reset_conversation() -> None:
     """Clears conversation history between customers."""
-    global _chat_history
-    _chat_history = []
+    _chat_history.clear()
 
 
 def get_conversation_history() -> list[dict]:
@@ -149,7 +121,7 @@ def get_conversation_history() -> list[dict]:
     history = []
     for msg in _chat_history:
         if isinstance(msg, HumanMessage):
-            history.append({"role": "representative", "content": msg.content})
-        elif isinstance(msg, AIMessage):
-            history.append({"role": "agent", "content": msg.content})
+            history.append({"role": "representative", "content": str(msg.text)})
+        elif isinstance(msg, AIMessage) and not msg.tool_calls:
+            history.append({"role": "agent", "content": str(msg.text)})
     return history
