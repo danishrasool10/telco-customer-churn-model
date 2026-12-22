@@ -2,6 +2,8 @@
 
 ![CI](https://github.com/danishrasool10/telco-customer-churn-model/actions/workflows/ci.yml/badge.svg)
 
+**[Try the live demo](https://telco-customer-churn-model.streamlit.app/)** (synthetic customer data; try ID `TC-000124`)
+
 An AI assistant for a customer service representative who has a customer on the
 line wanting to cancel. It predicts churn risk and explains it, ranks retention
 offers by expected value, escalates legal threats and disputes to a person, and
