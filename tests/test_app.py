@@ -50,3 +50,10 @@ def test_message_limit(page, monkeypatch):
     at = page(replies=[say("Hi.")])
     at.chat_input[0].set_value("hello").run()
     assert at.chat_input[0].disabled
+
+
+def test_offers_that_lose_money_are_marked(page):
+    at = page()
+    at.text_input[0].set_value("TC-004821").run()
+    assert any("-\\$8" in m.value for m in at.markdown)
+    assert any("No offer is expected to pay for itself" in c.value for c in at.caption)

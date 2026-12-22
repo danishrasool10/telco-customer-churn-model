@@ -66,9 +66,10 @@ with st.sidebar:
             st.subheader("Offers, best value first")
             offers = service.offers_for(customer_id)
             for o in offers:
+                value = o["expected_net_value"]
                 show(f"**{o['name']}**: {o['description']}  \n"
                      f"cost ${o['estimated_cost_to_company']:.0f} · "
-                     f"expected net value ${o['expected_net_value']:.0f}")
+                     f"expected net value {'-' if value < 0 else ''}${abs(value):.0f}")
             if offers:
                 if offers[0]["expected_net_value"] < 0:
                     st.caption("No offer is expected to pay for itself here.")
