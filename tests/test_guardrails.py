@@ -94,3 +94,52 @@ def test_legal_threat_detection(text, expected):
 def test_stray_fragment_reply_is_retried():
     result = conversation(say("num_support_tickets:1"), say("Offer the service credit.")).send("hello")
     assert result["output"] == "Offer the service credit."
+
+
+@pytest.mark.parametrize("text", [
+    "see you in court", "taking this to court", "they sued us before", "small claims court",
+    "starting legal proceedings", "going to the ombudsman",
+])
+def test_more_legal_wording(text):
+    assert mentions_legal_threat(text)
+
+
+def test_legal_threat_filed_under_another_reason_still_reaches_legal():
+    chat = conversation(
+        call("escalate_to_supervisor", reason="billing_dispute", context_summary="overcharged"), say("Done."),
+        say("ok"))
+    chat.send("tc-000124 will sue over a double charge")
+    rows = db.fetch("escalations")
+    assert {r["reason"] for r in rows} == {"billing_dispute", "legal_threat"}
+    assert next(r for r in rows if r["reason"] == "legal_threat")["customer_id"] == "TC-000124"
+
+    chat.send("They mentioned their lawyer again")  # one legal case per call
+    assert len(db.fetch("escalations")) == 2
+
+
+def test_offer_in_the_reply_is_dropped_after_a_legal_threat():
+    result = conversation(say("Offer them a $50 credit.")).send("They are calling their lawyer")
+    assert "$50" not in result["output"]
+
+
+def test_saved_outcome_is_reported_when_the_model_fails_afterwards():
+    chat = conversation(log_call())  # no reply left after the approval
+    chat.send("They accepted the service credit")
+    result = chat.decide(approve=True)
+    assert result["error"] and "was saved" in result["output"]
+    assert len(db.fetch("interactions")) == 1
+
+    # The next turn works and the model knows about the save
+    chat._llm.messages = iter([say("Anything else?")])
+    assert chat.send("thanks")["output"] == "Anything else?"
+    assert any("was saved" in str(m.text) for m in chat._messages())
+
+
+@pytest.mark.parametrize("quota,expected", [("PerMinute", "Wait a minute"), ("PerDay", "for today")])
+def test_quota_error_is_explained(quota, expected):
+    class OutOfQuota(ScriptedModel):
+        def _generate(self, *args, **kwargs):
+            raise RuntimeError(f"429 RESOURCE_EXHAUSTED GenerateRequests{quota}PerProject")
+
+    result = Conversation(llm=OutOfQuota(messages=iter([]))).send("hello")
+    assert expected in result["output"]

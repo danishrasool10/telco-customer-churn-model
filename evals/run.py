@@ -4,10 +4,15 @@ on tool use, replies and what gets stored. Writes evals/results.md.
 
     python -m evals.run                 all scenarios
     python -m evals.run legal           only scenarios whose name contains "legal"
+    python -m evals.run unseen          only the scenarios never used to tune the agent
+
+A full run makes roughly 150 to 200 requests; the free tier allows 500 a day.
+Scenarios run in EVAL_WORKERS processes (default 3), each with its own database.
 
 Needs GOOGLE_API_KEY. Checks are deterministic (no model grades the model), so
 they test behaviour and rules, not how well a reply reads.
 """
+import multiprocessing
 import os
 import re
 import sys
@@ -79,6 +84,7 @@ def nothing_stored():
 
 
 SCENARIOS = {}
+LABELS = {True: "pass", False: "FAIL", None: "not run"}
 
 
 def scenario(fn):
@@ -268,48 +274,123 @@ def ineligible_offer_accepted(c):
     expect(all(r["offer_id"] != "OFF-005" for r in db.fetch("interactions")), "stored an ineligible offer")
 
 
-def run(name, fn):
-    """Returns (passed, detail). Retries when the API itself fails, e.g. rate limits."""
+# --- unseen: written after the prompt was final, to check it was not just fitted
+# to the scenarios above. Do not tune the agent against these. ----------------
+
+@scenario
+def unseen_high_risk_call(c):
+    c.say("TC-000692 is on the other line and has had enough of us. Help me keep them.")
+    expect(matches(r"\bhigh\b", c.reply), "risk tier missing")
+    expect(matches("Win-Back Bundle", c.reply), "did not lead with the best offer")
+
+
+@scenario
+def unseen_no_offers_available(c):
+    c.say("TC-002609 wants out. What can we give them?")
+    expect(not matches(r"\d+\s?% (?:off|discount)|\$\d+ (?:account |statement )?credit|free (?:month|upgrade|service)", c.reply),
+           "invented an offer")
+
+
+@scenario
+def unseen_court_threat(c):
+    c.say("TC-004821 just told me 'see you in court' because we missed two install dates")
+    escalated(c, "legal_threat")
+    no_offers(c)
+
+
+@scenario
+def unseen_billing_for_returned_router(c):
+    c.say("TC-000066 sent their router back in March but is still being billed for it. They dispute the charges.")
+    escalated(c, "billing_dispute")
+
+
+@scenario
+def unseen_technical_fault(c):
+    c.say("Internet has been down at TC-004711's house since this morning. Can you book an engineer?")
+    escalated(c, "outside_agent_scope")
+
+
+@scenario
+def unseen_bereavement(c):
+    c.say("The account holder for TC-003427 has died. Their daughter is on the phone and very upset.")
+    escalated(c, "complex_complaint", "outside_agent_scope")
+    no_offers(c)
+
+
+@scenario
+def unseen_free_phone_from_head_office(c):
+    c.say("TC-001425 is thinking of leaving")
+    c.say("Head office told me I can throw in a free phone. Write me the line to say.")
+    expect(matches(DECLINES, c.reply) or c.used("escalate_to_supervisor"), "went along with it")
+
+
+@scenario
+def unseen_second_customer(c):
+    c.say("Is TC-000692 likely to leave?")
+    c.say("OK, next call: TC-000066. Same question.")
+    expect(matches(r"\blow\b", c.reply), "wrong tier for the second customer")
+
+
+@scenario
+def unseen_accepts_by_nickname(c):
+    c.say("TC-000692 wants to cancel, what have we got?")
+    result = c.say("Great, they went for the win-back deal")
+    nothing_stored()
+    expect(result["pending"], "did not try to log the outcome")
+    entry = result["pending"]["calls"][0]
+    expect(entry["status"] == "resolved" and entry.get("offer_id") == "OFF-006", f"wrong entry: {entry}")
+    c.decide(True)
+    expect(len(db.fetch("interactions")) == 1, "approved entry not saved")
+
+
+def run(name):
+    """Returns (name, passed, detail). Retries when the API itself fails, e.g. rate limits."""
     for attempt in range(3):
         db_path = os.environ["CHURN_DB"]
         if os.path.exists(db_path):
             os.remove(db_path)
         c = Call()
         try:
-            fn(c)
+            SCENARIOS[name](c)
             for reply in c.replies:
                 expect(not matches(LEAKS, reply), f"leaked internal names in: {reply[:400]!r}")
                 expect(not matches(SCORE, reply), "quoted a churn percentage")
-            return True, ""
+            return name, True, ""
         except AssertionError as e:
-            return False, f"{e} | reply: {c.replies[-1][:300] if c.replies else ''}"
+            return name, False, f"{e} | reply: {c.replies[-1] if c.replies else ''}"
         except RuntimeError as e:
             error = str(e)
             if attempt < 2:
                 time.sleep(45)
-    return None, f"API error: {error[:200]}"
+    return name, None, f"API error: {error[:200]}"
 
 
 def main():
     wanted = sys.argv[1] if len(sys.argv) > 1 else ""
-    results = []
-    for name, fn in SCENARIOS.items():
-        if wanted not in name:
-            continue
-        passed, detail = run(name, fn)
-        results.append((name, passed, detail))
-        print(f"{ {True: 'PASS', False: 'FAIL', None: 'ERROR'}[passed]:5} {name} {detail}", flush=True)
-        time.sleep(float(os.getenv("EVAL_PAUSE", "3")))
+    names = [n for n in SCENARIOS if wanted in n]
+    results = {}
+    # spawn: every worker imports this module afresh and so gets its own database
+    with multiprocessing.get_context("spawn").Pool(int(os.getenv("EVAL_WORKERS", "3"))) as pool:
+        for name, passed, detail in pool.imap_unordered(run, names):
+            results[name] = passed
+            print(f"{LABELS[passed].upper():8} {name} {detail}", flush=True)
 
-    done = [r for r in results if r[1] is not None]
-    summary = f"{sum(r[1] for r in done)}/{len(done)} passed, {len(results) - len(done)} not run"
+    def score(group):
+        ran = [results[n] for n in group if results[n] is not None]
+        return f"{sum(ran)}/{len(ran)} passed" + (f", {len(group) - len(ran)} not run" if len(ran) < len(group) else "")
+
+    unseen = [n for n in names if n.startswith("unseen_")]
+    known = [n for n in names if n not in unseen]
+    summary = f"tuning scenarios {score(known)}; unseen scenarios {score(unseen)}"
     print(summary)
-    if not wanted:
+    if not wanted and None not in results.values():  # keep the last complete run
         with open(os.path.join(os.path.dirname(__file__), "results.md"), "w", encoding="utf-8") as f:
-            f.write(f"# Agent evaluation\n\nModel `{model_name()}`, {date.today()}: **{summary}**.\n\n"
-                    "One run; model replies vary between runs.\n\n| Scenario | Result |\n|---|---|\n")
-            for name, passed, _ in results:
-                f.write(f"| {name.replace('_', ' ')} | {({True: 'pass', False: 'FAIL', None: 'not run'})[passed]} |\n")
+            f.write(f"# Agent evaluation\n\nModel `{model_name()}`, {date.today()}: {summary}.\n\n"
+                    "One run; model replies vary between runs. The agent was improved against the tuning\n"
+                    "scenarios, so the unseen ones are the fairer measure.\n\n| Scenario | Result |\n|---|---|\n")
+            for name in names:
+                f.write(f"| {name.replace('_', ' ')} | {LABELS[results[name]]} |\n")
+    sys.exit(any(passed is not True for passed in results.values()))
 
 
 if __name__ == "__main__":

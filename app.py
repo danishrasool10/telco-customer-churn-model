@@ -36,7 +36,7 @@ def show(text: str) -> None:
 
 
 def add_reply(result: dict) -> None:
-    state.chat.append({"role": "assistant", "content": result["output"], "error": result["error"]})
+    state.chat.append({"role": "assistant", "content": result["output"]})
 
 
 st.title("TeleConnect retention assistant")
@@ -70,6 +70,8 @@ with st.sidebar:
                      f"cost ${o['estimated_cost_to_company']:.0f} · "
                      f"expected net value ${o['expected_net_value']:.0f}")
             if offers:
+                if offers[0]["expected_net_value"] < 0:
+                    st.caption("No offer is expected to pay for itself here.")
                 st.caption("Expected value uses assumed save rates, not measured ones.")
             else:
                 st.write("No offers for this customer.")
@@ -86,8 +88,6 @@ if not has_key:
 for message in state.chat:
     with st.chat_message(message["role"]):
         show(message["content"])
-        if message.get("error"):
-            st.caption(f"Error: {message['error']}")
 
 pending = state.conversation.pending
 if pending:

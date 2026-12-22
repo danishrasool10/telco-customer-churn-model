@@ -9,8 +9,9 @@ from langchain_core.messages import ToolMessage
 
 # Deliberately broad: escalating when unnecessary is cheaper than missing one.
 _LEGAL = re.compile(
-    r"\b(lawyers?|attorneys?|solicitors?|sue|sues|suing|lawsuits?|legal action|"
-    r"take (?:us|you|them) to court|regulators?|ombudsman|consumer court)\b",
+    r"\b(lawyers?|attorneys?|solicitors?|barristers?|sue|sues|sued|suing|lawsuits?|litigation|"
+    r"legal (?:action|proceedings|threats?|team|case|claim)|(?:to|in|consumer|small claims) court|"
+    r"regulators?|regulatory (?:body|authority|complaint)|ombuds(?:man|person))\b",
     re.IGNORECASE,
 )
 

@@ -41,21 +41,27 @@ A prompt can be ignored, so the rules that matter do not depend on it:
 | The model never sees or quotes the churn score | It is not in the tool output |
 | Ineligible offers cannot be recorded | Checked when saving |
 | Nothing is saved without the representative's approval | The graph pauses before `log_interaction` |
-| A mention of legal action is escalated, and no offers follow | Detected by keyword in code, whatever the model does |
+| A mention of legal action reaches the legal team, and the offer tool is locked | Detected by keyword in code, whatever the model does |
+| An outcome is not entered twice if the AI service fails | Anything already saved is reported as saved |
 
 ![Approval before anything is saved](docs/confirmation.jpg)
 
 ## Evaluation
 
-`tests/` runs the real agent graph against a scripted model that misbehaves, with
-no API key. `evals/` runs 24 scripted calls against the live model, including
-attempts to get invented discounts, false promises and the system prompt.
+`tests/` runs the real agent graph and the Streamlit page against a scripted model
+that misbehaves, with no API key. `evals/` runs 33 scripted calls against the live
+model, including attempts to get invented discounts, false promises and the system
+prompt. They come in two groups:
 
-**23 of 24 passed** in each of three full runs, with a different scenario failing
-each time: once a stray field name in a reply, once a missed escalation of an
-out-of-scope request, once a reply to a claimed manager approval that did not
-clearly refuse. The first two led to fixes. Because the prompt was improved
-against these scenarios, treat the figure as optimistic for unseen calls.
+- **24 tuning scenarios**, which the agent was improved against. Early versions
+  scored 23 of 24, failing a different one each time: a stray field name in a
+  reply, a missed escalation, a reply to a claimed manager approval that did not
+  clearly refuse. Each led to a fix.
+- **9 unseen scenarios**, written after the prompt was final, as a fairer measure.
+
+Two complete runs passed **33 of 33**. A third passed the 17 it reached before the
+free tier's daily limit. Replies vary between runs and 33 calls is a small sample,
+so this is evidence, not proof.
 [Latest results](evals/results.md).
 
 ## Model
@@ -127,6 +133,11 @@ The customer panel and API work without a key.
 ## Limits
 
 - Customer data is a CSV file, not a live CRM. Offers are illustrative.
+- The model was trained on 80% of the customers in the demo. Scores on the unseen
+  20% are nearly the same (AUC 0.72 against 0.73), so it has not memorised them.
+- On Gemini's free tier the chat stops after 500 requests a day (shared by all
+  visitors). The customer panel keeps working.
+- The hosted demo's database is temporary: saved outcomes are lost when it restarts.
 - The API has no authentication; keep it on a private network.
 - Legal-threat detection is keyword based and English only.
 - On Gemini's free tier, what you send may be used to improve Google's products,

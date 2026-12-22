@@ -5,7 +5,7 @@ Interactive docs are at /docs.
 
 There is no authentication: keep it on a local or private network.
 """
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, Query
 from fastapi.responses import JSONResponse
 
 from agent import db, service
@@ -38,9 +38,13 @@ def offers(customer_id: str):
     return service.offers_for(customer_id)
 
 
-@app.get("/{table}")
-def records(table: str, limit: int = Query(100, ge=1, le=1000)):
-    """Logged interactions or escalations, newest first."""
-    if table not in ("interactions", "escalations"):
-        raise HTTPException(404, "Not found")
-    return db.fetch(table, limit)
+@app.get("/interactions")
+def interactions(limit: int = Query(100, ge=1, le=1000)):
+    """Recorded call outcomes, newest first."""
+    return db.fetch("interactions", limit)
+
+
+@app.get("/escalations")
+def escalations(limit: int = Query(100, ge=1, le=1000)):
+    """Cases handed to a person, newest first."""
+    return db.fetch("escalations", limit)

@@ -1,7 +1,7 @@
 
 """
 Reusable data cleaning utilities for the TeleConnect churn project.
-Generated from the user's notebook.
+Developed in notebooks/data_cleaning.ipynb.
 """
 
 from __future__ import annotations
@@ -121,7 +121,7 @@ def engineer_risky_segment(df):
     return df
 
 if __name__=="__main__":
-    df=pd.read_csv("../data/test_datafile.csv")
+    df=pd.read_csv("data/test_datafile.csv")  # python -m src.data_cleaning
     df=clean_dataset(df)
     df=engineer_ratio_features(df)
     df=engineer_risky_segment(df)

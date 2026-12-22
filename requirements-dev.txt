@@ -3,6 +3,7 @@
 # Tests
 pytest
 httpx
+ruff
 
 # Notebook
 jupyter

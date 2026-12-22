@@ -9,7 +9,7 @@ Design notes:
 Offers are ranked by expected net value; the agent can use the conversation to choose among them 
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Optional
 
 

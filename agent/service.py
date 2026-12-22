@@ -154,6 +154,7 @@ def record_interaction(customer_id: str, status: str, offer_id: str | None = Non
     """Stores an outcome. Rejects offers this customer does not qualify for."""
     customer_id = normalise_id(customer_id)
     risk = assess_risk(customer_id)
+    offer_id = offer_id.strip().upper() if offer_id else None
     if offer_id:
         eligible = [o["offer_id"] for o in offers_for(customer_id)]
         if offer_id not in eligible:
@@ -176,7 +177,7 @@ def escalate(reason: str, context_summary: str, customer_id: str | None = None) 
     entry = {
         "escalation_id": f"ESC-{uuid.uuid4().hex[:8]}",
         "timestamp": datetime.now(timezone.utc).isoformat(),
-        "customer_id": customer_id,
+        "customer_id": normalise_id(customer_id) if customer_id else None,
         "reason": reason,
         "context_summary": context_summary,
         "routed_to": ROUTES.get(reason, "On-Duty Supervisor"),
